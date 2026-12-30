@@ -1,0 +1,35 @@
+{
+  "name": "clinifotos",
+  "private": true,
+  "version": "0.1.0",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "npm run build -w @clinifotos/shared && concurrently -n shared,api,web,celular -c magenta,blue,green,yellow \"npm run dev -w @clinifotos/shared\" \"npm run dev -w @clinifotos/api\" \"npm run dev -w @clinifotos/web\" \"npm run dev:mobile -w @clinifotos/web\"",
+    "dev:mobile": "npm run dev",
+    "build": "npm run build -w @clinifotos/shared && npm run build -w @clinifotos/api && npm run build -w @clinifotos/web",
+    "typecheck": "npm run build -w @clinifotos/shared && npm run typecheck --workspaces --if-present",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "db:migrate": "npm run db:migrate -w @clinifotos/api",
+    "db:seed": "npm run db:seed -w @clinifotos/api",
+    "db:seed:demo": "npm run db:seed:demo -w @clinifotos/api",
+    "db:studio": "npm run db:studio -w @clinifotos/api"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.17.0",
+    "concurrently": "^9.1.0",
+    "eslint": "^9.17.0",
+    "eslint-plugin-react-hooks": "^5.1.0",
+    "globals": "^15.14.0",
+    "prettier": "^3.4.2",
+    "typescript": "~5.7.2",
+    "typescript-eslint": "^8.18.0"
+  },
+  "type": "module"
+}

@@ -1,0 +1,357 @@
+// Clinifotos — data model
+// Conventions:
+//   * UUID primary keys, snake_case tables/columns via @@map/@map.
+//   * Every clinical entity carries clinic_id (tenant) and is always queried through it.
+//   * Patients and photos use soft delete (deleted_at) for LGPD auditability; a purge job removes them later.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Enums ──────────────────────────────────────────────────────────────────
+
+enum PlanCode {
+  FREE
+  ESSENTIAL
+  PRO
+}
+
+enum MemberRole {
+  OWNER
+  ADMIN
+  PROFESSIONAL
+  ASSISTANT
+}
+
+enum Gender {
+  FEMALE
+  MALE
+  OTHER
+  NOT_INFORMED
+}
+
+enum PhotoAngle {
+  FRONTAL
+  OBLIQUE_LEFT
+  OBLIQUE_RIGHT
+  PROFILE_LEFT
+  PROFILE_RIGHT
+  DETAIL
+  OTHER
+}
+
+enum ComparisonLayout {
+  SIDE_BY_SIDE
+  STACKED
+  SLIDER
+}
+
+// ─── Billing ────────────────────────────────────────────────────────────────
+
+model Plan {
+  id                String   @id @default(uuid()) @db.Uuid
+  code              PlanCode @unique
+  name              String
+  storageLimitBytes BigInt   @map("storage_limit_bytes")
+  maxPatients       Int?     @map("max_patients")
+  /// Feature flags, e.g. ["face_analysis", "web_panel"]
+  features          String[]
+  priceCents        Int      @default(0) @map("price_cents")
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  clinics Clinic[]
+
+  @@map("plans")
+}
+
+// ─── Identity & tenancy ─────────────────────────────────────────────────────
+
+model Clinic {
+  id                String    @id @default(uuid()) @db.Uuid
+  name              String
+  document          String? /// CNPJ or CPF
+  phone             String?
+  email             String?
+  address           String?
+  instagram         String?
+  logoKey           String?   @map("logo_key")
+  planId            String    @map("plan_id") @db.Uuid
+  storageUsedBytes  BigInt    @default(0) @map("storage_used_bytes")
+  /// Extra storage packs bought on top of the plan (see STORAGE_ADDON_PACK in @clinifotos/shared).
+  extraStoragePacks Int       @default(0) @map("extra_storage_packs")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+  deletedAt         DateTime? @map("deleted_at")
+
+  plan        Plan               @relation(fields: [planId], references: [id])
+  memberships Membership[]
+  patients    Patient[]
+  sessions    TreatmentSession[]
+  photos      Photo[]
+  categories  Category[]
+  consents    Consent[]
+  comparisons Comparison[]
+  auditLogs   AuditLog[]
+
+  @@map("clinics")
+}
+
+model User {
+  id                    String    @id @default(uuid()) @db.Uuid
+  name                  String
+  email                 String    @unique
+  passwordHash          String    @map("password_hash")
+  professionalRegistry  String?   @map("professional_registry") /// CRM, CRO, COREN...
+  avatarKey             String?   @map("avatar_key")
+  emailVerifiedAt       DateTime? @map("email_verified_at")
+  onboardingCompletedAt DateTime? @map("onboarding_completed_at")
+  lastLoginAt           DateTime? @map("last_login_at")
+  createdAt             DateTime  @default(now()) @map("created_at")
+  updatedAt             DateTime  @updatedAt @map("updated_at")
+
+  memberships         Membership[]
+  refreshTokens       RefreshToken[]
+  passwordResetTokens PasswordResetToken[]
+  createdPatients     Patient[]            @relation("PatientCreatedBy")
+  createdSessions     TreatmentSession[]   @relation("SessionCreatedBy")
+  uploadedPhotos      Photo[]              @relation("PhotoUploadedBy")
+  collectedConsents   Consent[]            @relation("ConsentCollectedBy")
+  comparisons         Comparison[]         @relation("ComparisonCreatedBy")
+  auditLogs           AuditLog[]
+
+  @@map("users")
+}
+
+/// A user may belong to several clinics with a different role in each one.
+model Membership {
+  id        String     @id @default(uuid()) @db.Uuid
+  userId    String     @map("user_id") @db.Uuid
+  clinicId  String     @map("clinic_id") @db.Uuid
+  role      MemberRole @default(PROFESSIONAL)
+  createdAt DateTime   @default(now()) @map("created_at")
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  clinic Clinic @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, clinicId])
+  @@index([clinicId])
+  @@map("memberships")
+}
+
+/// Opaque refresh tokens, stored hashed and rotated on every use.
+model RefreshToken {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  clinicId  String    @map("clinic_id") @db.Uuid
+  tokenHash String    @unique @map("token_hash")
+  /// Groups a rotation chain; reuse of a revoked token revokes the whole family.
+  familyId  String    @map("family_id") @db.Uuid
+  expiresAt DateTime  @map("expires_at")
+  revokedAt DateTime? @map("revoked_at")
+  userAgent String?   @map("user_agent")
+  ip        String?
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([familyId])
+  @@map("refresh_tokens")
+}
+
+model PasswordResetToken {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  tokenHash String    @unique @map("token_hash")
+  expiresAt DateTime  @map("expires_at")
+  usedAt    DateTime? @map("used_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("password_reset_tokens")
+}
+
+// ─── Clinical records ───────────────────────────────────────────────────────
+
+model Patient {
+  id           String    @id @default(uuid()) @db.Uuid
+  clinicId     String    @map("clinic_id") @db.Uuid
+  fullName     String    @map("full_name")
+  /// Lowercase, accent-free copy of full_name for fast search.
+  searchName   String    @map("search_name")
+  cpf          String?
+  birthDate    DateTime? @map("birth_date") @db.Date
+  gender       Gender    @default(NOT_INFORMED)
+  phone        String?
+  email        String?
+  notes        String?
+  nextReturnAt DateTime? @map("next_return_at") @db.Date
+  createdById  String    @map("created_by_id") @db.Uuid
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+  deletedAt    DateTime? @map("deleted_at")
+
+  clinic      Clinic             @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+  createdBy   User               @relation("PatientCreatedBy", fields: [createdById], references: [id])
+  sessions    TreatmentSession[]
+  photos      Photo[]
+  consents    Consent[]
+  comparisons Comparison[]
+
+  @@unique([clinicId, cpf])
+  @@index([clinicId, searchName])
+  @@index([clinicId, nextReturnAt])
+  @@index([clinicId, createdAt])
+  @@map("patients")
+}
+
+model Category {
+  id        String   @id @default(uuid()) @db.Uuid
+  clinicId  String   @map("clinic_id") @db.Uuid
+  name      String
+  color     String   @default("#905bf4")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  clinic   Clinic             @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+  sessions TreatmentSession[]
+
+  @@unique([clinicId, name])
+  @@map("categories")
+}
+
+/// One visit/procedure. Photos always belong to a session.
+model TreatmentSession {
+  id           String   @id @default(uuid()) @db.Uuid
+  clinicId     String   @map("clinic_id") @db.Uuid
+  patientId    String   @map("patient_id") @db.Uuid
+  categoryId   String?  @map("category_id") @db.Uuid
+  title        String
+  performedAt  DateTime @map("performed_at") @db.Date
+  /// Free text typed by the professional (e.g. "Testa", "Olheiras").
+  treatedAreas String[] @default([]) @map("treated_areas")
+  notes        String?
+  createdById  String   @map("created_by_id") @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  clinic    Clinic    @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+  patient   Patient   @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  category  Category? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  createdBy User      @relation("SessionCreatedBy", fields: [createdById], references: [id])
+  photos    Photo[]
+
+  @@index([clinicId, patientId, performedAt])
+  @@map("treatment_sessions")
+}
+
+model Photo {
+  id           String     @id @default(uuid()) @db.Uuid
+  clinicId     String     @map("clinic_id") @db.Uuid
+  patientId    String     @map("patient_id") @db.Uuid
+  sessionId    String     @map("session_id") @db.Uuid
+  storageKey   String     @map("storage_key")
+  thumbnailKey String     @map("thumbnail_key")
+  mimeType     String     @map("mime_type")
+  /// Original + thumbnail bytes, used for storage quota accounting.
+  sizeBytes    Int        @map("size_bytes")
+  width        Int
+  height       Int
+  angle        PhotoAngle @default(FRONTAL)
+  deviceTilt   Float?     @map("device_tilt")
+  notes        String?
+  capturedAt   DateTime   @default(now()) @map("captured_at")
+  uploadedById String     @map("uploaded_by_id") @db.Uuid
+  createdAt    DateTime   @default(now()) @map("created_at")
+  updatedAt    DateTime   @updatedAt @map("updated_at")
+  deletedAt    DateTime?  @map("deleted_at")
+
+  clinic            Clinic           @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+  patient           Patient          @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  session           TreatmentSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  uploadedBy        User             @relation("PhotoUploadedBy", fields: [uploadedById], references: [id])
+  comparisonsBefore Comparison[]     @relation("ComparisonBefore")
+  comparisonsAfter  Comparison[]     @relation("ComparisonAfter")
+
+  @@index([clinicId, patientId, angle, capturedAt])
+  @@index([sessionId])
+  @@map("photos")
+}
+
+/// LGPD image consent. A patient needs an active consent before the first photo.
+model Consent {
+  id                String    @id @default(uuid()) @db.Uuid
+  clinicId          String    @map("clinic_id") @db.Uuid
+  patientId         String    @map("patient_id") @db.Uuid
+  version           String
+  /// Snapshot of the exact text accepted.
+  termsText         String    @map("terms_text")
+  allowMarketingUse Boolean   @default(false) @map("allow_marketing_use")
+  signedByName      String    @map("signed_by_name")
+  signatureKey      String?   @map("signature_key")
+  ip                String?
+  userAgent         String?   @map("user_agent")
+  collectedById     String    @map("collected_by_id") @db.Uuid
+  acceptedAt        DateTime  @default(now()) @map("accepted_at")
+  revokedAt         DateTime? @map("revoked_at")
+
+  clinic      Clinic  @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+  patient     Patient @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  collectedBy User    @relation("ConsentCollectedBy", fields: [collectedById], references: [id])
+
+  @@index([clinicId, patientId])
+  @@map("consents")
+}
+
+/// Saved before/after montage.
+model Comparison {
+  id            String           @id @default(uuid()) @db.Uuid
+  clinicId      String           @map("clinic_id") @db.Uuid
+  patientId     String           @map("patient_id") @db.Uuid
+  beforePhotoId String           @map("before_photo_id") @db.Uuid
+  afterPhotoId  String           @map("after_photo_id") @db.Uuid
+  title         String?
+  layout        ComparisonLayout @default(SIDE_BY_SIDE)
+  borderWidth   Int              @default(8) @map("border_width")
+  borderColor   String           @default("#ffffff") @map("border_color")
+  createdById   String           @map("created_by_id") @db.Uuid
+  createdAt     DateTime         @default(now()) @map("created_at")
+
+  clinic      Clinic  @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+  patient     Patient @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  beforePhoto Photo   @relation("ComparisonBefore", fields: [beforePhotoId], references: [id], onDelete: Cascade)
+  afterPhoto  Photo   @relation("ComparisonAfter", fields: [afterPhotoId], references: [id], onDelete: Cascade)
+  createdBy   User    @relation("ComparisonCreatedBy", fields: [createdById], references: [id])
+
+  @@index([clinicId, patientId])
+  @@map("comparisons")
+}
+
+// ─── Compliance ─────────────────────────────────────────────────────────────
+
+model AuditLog {
+  id        String   @id @default(uuid()) @db.Uuid
+  clinicId  String?  @map("clinic_id") @db.Uuid
+  userId    String?  @map("user_id") @db.Uuid
+  /// e.g. "patient.create", "photo.view", "consent.revoke"
+  action    String
+  entity    String?
+  entityId  String?  @map("entity_id")
+  metadata  Json?
+  ip        String?
+  createdAt DateTime @default(now()) @map("created_at")
+
+  clinic Clinic? @relation(fields: [clinicId], references: [id], onDelete: SetNull)
+  user   User?   @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([clinicId, createdAt])
+  @@index([entity, entityId])
+  @@map("audit_logs")
+}

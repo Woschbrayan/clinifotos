@@ -1,0 +1,65 @@
+@import 'tailwindcss';
+
+/* Clinifotos brand tokens (Identidade Visual — Unioon) */
+@theme {
+  --font-sans: 'Neulis Neue', 'Outfit', ui-sans-serif, system-ui, sans-serif;
+
+  --color-midnight: #0f022d;
+  --color-brand-50: #f5f1ff;
+  --color-brand-100: #ebe3fe;
+  --color-brand-200: #d6c6fc;
+  --color-brand-300: #b996f8;
+  --color-brand-400: #905bf4; /* Lavender Indigo */
+  --color-brand-500: #6d3ee0;
+  --color-brand-600: #4e2bcd; /* Purple Heart */
+  --color-brand-700: #3f22a6;
+  --color-brand-800: #2b1773;
+  --color-brand-900: #0f022d; /* Midnight Purple */
+  --color-seashell: #efefef;
+
+  --shadow-card: 0 1px 2px rgb(15 2 45 / 0.04), 0 4px 16px rgb(15 2 45 / 0.06);
+  --radius-xl: 1rem;
+  --radius-2xl: 1.25rem;
+}
+
+@layer base {
+  html {
+    -webkit-font-smoothing: antialiased;
+  }
+  body {
+    @apply bg-seashell text-midnight;
+  }
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-brand-400;
+  }
+}
+
+.bg-splash {
+  /* Mesh gradient from the app splash in the brand deck (generated in public/brand/splash-bg.svg). */
+  background:
+    url('/brand/splash-bg.svg') center / cover no-repeat,
+    #7a19f0;
+}
+
+.bg-brand-gradient {
+  background:
+    radial-gradient(120% 80% at 100% 100%, rgb(144 91 244 / 0.85), transparent 60%),
+    linear-gradient(135deg, #0f022d 0%, #2b1773 45%, #4e2bcd 100%);
+}
+
+/* Diagonal light beams over Midnight Purple, echoing the brand key visual. */
+.hero-beams::before,
+.hero-beams::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.hero-beams::before {
+  background:
+    linear-gradient(112deg, transparent 38%, rgb(144 91 244 / 0.35) 52%, transparent 64%),
+    linear-gradient(112deg, transparent 55%, rgb(78 43 205 / 0.55) 68%, transparent 82%);
+}
+.hero-beams::after {
+  background: radial-gradient(70% 90% at 100% 100%, rgb(144 91 244 / 0.55), transparent 60%);
+}
